@@ -15,7 +15,7 @@ const APP = fs.readFileSync(REPO + '/src/app.js', 'utf8');
 const sandbox = { SMD: { jalan: null }, $: id => ({ checked: true }), Float64Array, Math, RegExp };
 vm.createContext(sandbox);
 vm.runInContext(APP.match(/const EXCL_BASE = .*\n/)[0].replace('const', 'var') + APP.match(/const EXCL_FOOT = .*\n/)[0].replace('const', 'var'), sandbox);
-for (const f of ['hwExcl', 'decodeJalan', 'subsetJalan']) vm.runInContext(ambilFungsi(APP, f), sandbox);
+for (const f of ['hwExcl', 'decodeJalan', 'subsetJalan', 'gabungJalanBIG']) vm.runInContext(ambilFungsi(APP, f), sandbox);
 let _W = null;
 function data() {
   if (!sandbox.SMD.jalan) sandbox.SMD.jalan = sandbox.decodeJalan(JSON.parse(fs.readFileSync(REPO + '/data/samarinda_jalan.json')));
@@ -28,7 +28,10 @@ function wilBBox(rings) { let s = 90, n = -90, w = 180, e = -180; for (const r o
 function siapkanWilayah(k) {
   data();
   const b = wilBBox(k.rings), lat = (b.s + b.n) / 2, dLa = 300 / 111000, dLo = 300 / (111000 * Math.cos(lat * DEG));
-  const osm = sandbox.subsetJalan({ s: b.s - dLa, n: b.n + dLa, w: b.w - dLo, e: b.e + dLo });
+  const box = { s: b.s - dLa, n: b.n + dLa, w: b.w - dLo, e: b.e + dLo };
+  let osm = sandbox.subsetJalan(box);
+  // BENCH_BIG=<file jalan_big.json> : tambahkan lapisan jalan BIG (uji coba)
+  if (process.env.BENCH_BIG) { if (!data._big) data._big = JSON.parse(fs.readFileSync(process.env.BENCH_BIG)); osm = sandbox.gabungJalanBIG(osm, data._big, box, data._big.osmDibuat === sandbox.SMD.jalan.dibuat); }
   const PROJ = CORE.makeProj((b.s + b.n) / 2, (b.w + b.e) / 2);
   const ringsXY = k.rings.map(r => r.map(p => PROJ.fwd(p[0], p[1])));
   const inArea = (x, y) => { for (const r of ringsXY) if (CORE.pointInRing(x, y, r)) return true; for (const r of ringsXY) if (CORE.plNearest(r.concat([r[0]]), [x, y]).d < 150) return true; return false; };

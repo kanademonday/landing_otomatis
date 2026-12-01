@@ -511,7 +511,67 @@ const CORE = (() => {
     const wr = ctx.wRev;
     let ovl = 0;
     if (ctx.ref && ctx.ref.length && ctx.parcelSamples) ovl = overlapFrac(ctx.parcelSamples.map(p => fwdT(T, p[0], p[1])), ctx.ref);
-    return { score: 1 - ((1 - wr) * fwd + wr * rev) - 0.6 * ovl - 0.1 * Math.min(3, tembus), fwd, rev, ovl, tembus, within: within / n, dev: dev / n, nRev: rn };
+    const r = { score: 1 - ((1 - wr) * fwd + wr * rev) - 0.6 * ovl - 0.1 * Math.min(3, tembus), fwd, rev, ovl, tembus, within: within / n, dev: dev / n, nRev: rn };
+    if (ctx.bukti) buktiTambahan(ctx, T, r);
+    return r;
+  }
+  // ---------- bukti tambahan (uji coba; hanya aktif bila ctx.bukti diisi) ----------
+  // jarak: jalan lain jauh lebih dekat ke pusat bidang daripada di sketsa; arah: ruas sketsa tidak sejajar jalan;
+  // lemah: ada ruas sketsa yang hampir tidak menempel jalan; simpang: simpang sketsa tidak jatuh di simpang nyata;
+  // belok: belokan sketsa tidak jatuh di belokan nyata bersudut serupa
+  function buktiTambahan(ctx, T, r) {
+    const W = ctx.bukti, F = ctx.fields[0], c = Math.cos(T.th) * T.s, sn = Math.sin(T.th) * T.s, tau = ctx.tau;
+    const ke = (x, y) => [c * x - sn * y + T.tx, sn * x + c * y + T.ty];
+    let pen = 0; const rinci = {};
+    if (W.jarak) {
+      const q = ke(ctx.parcelC[0], ctx.parcelC[1]), dm = look(F, q[0], q[1]), ds = ctx.gapSk * T.s;
+      rinci.jarak = Math.max(0, Math.min(1, (ds - dm - 4) / 8)); pen += W.jarak * rinci.jarak;
+    }
+    if (W.arah || W.lemah) {
+      const P = ctx.sk, nR = ctx.roadsM.length, inR = new Float64Array(nR), totR = new Float64Array(nR); let sa = 0, na = 0; const h = F.res;
+      for (let i = 0; i < P.x.length; i++) {
+        const q = ke(P.x[i], P.y[i]), d = look(ctx.fields[P.f[i]], q[0], q[1]); totR[P.r[i]]++;
+        if (d < tau) inR[P.r[i]]++;
+        if (W.arah && d >= h && d < tau) {
+          const gx = look(F, q[0] + h, q[1]) - look(F, q[0] - h, q[1]), gy = look(F, q[0], q[1] + h) - look(F, q[0], q[1] - h), g = Math.hypot(gx, gy);
+          if (g > 0 && g < 1e6) { const a = P.d[i] + T.th; sa += Math.abs(Math.cos(a) * gx + Math.sin(a) * gy) / g; na++; }
+        }
+      }
+      if (W.arah) { rinci.arah = na ? sa / na : 0; pen += W.arah * rinci.arah; }
+      if (W.lemah && nR > 1) { let m = 1; for (let k = 0; k < nR; k++) if (totR[k]) m = Math.min(m, inR[k] / totR[k]); rinci.lemah = 1 - m; pen += W.lemah * rinci.lemah; }
+    }
+    if (W.simpang && ctx.skJ.length > 1 && ctx.osJb) {
+      let ok = 0; for (const j of ctx.skJ) { const q = ke(j.x, j.y); if (dekatTitik(ctx.osJb, q[0], q[1], 12)) ok++; }
+      rinci.simpang = 1 - ok / ctx.skJ.length; pen += W.simpang * rinci.simpang;
+    }
+    if (W.belok && ctx.skB.length && ctx.osB) {
+      let ok = 0; for (const b of ctx.skB) { const q = ke(b.x, b.y); if (dekatTitik(ctx.osB, q[0], q[1], 12, v => Math.abs(v - b.a) <= 27 * DEG)) ok++; }
+      rinci.belok = 1 - ok / ctx.skB.length; pen += W.belok * rinci.belok;
+    }
+    r.bukti = rinci; r.score -= pen;
+  }
+  function kisiTitik(pts, cell) { const m = new Map(); for (const p of pts) { const k = Math.floor(p[0] / cell) + ',' + Math.floor(p[1] / cell); (m.get(k) || m.set(k, []).get(k)).push(p); } return { m, cell }; }
+  function dekatTitik(K, x, y, rad, cek) {
+    const i0 = Math.floor(x / K.cell), j0 = Math.floor(y / K.cell), n = Math.ceil(rad / K.cell);
+    for (let i = i0 - n; i <= i0 + n; i++) for (let j = j0 - n; j <= j0 + n; j++) for (const p of K.m.get(i + ',' + j) || []) if (Math.hypot(p[0] - x, p[1] - y) <= rad && (!cek || cek(p[2]))) return true;
+    return false;
+  }
+  // belokan: sudut antara arah masuk & keluar (tali busur ±L) ≥ batas
+  function belokan(polys, step, L, minA) {
+    const out = [];
+    for (const p of polys) {
+      const s = [], tot = plLen(p); if (tot < 2 * L) continue;
+      for (let t = 0; t <= tot; t += step) s.push(plPointAt(p, t));
+      const k = Math.max(1, Math.round(L / step));
+      let best = null;
+      for (let i = k; i < s.length - k; i++) {
+        const a = Math.atan2(s[i][1] - s[i - k][1], s[i][0] - s[i - k][0]), b = Math.atan2(s[i + k][1] - s[i][1], s[i + k][0] - s[i][0]), d = Math.abs(normAng(b - a));
+        if (d >= minA) { if (!best || d > best[2]) best = [s[i][0], s[i][1], d]; }
+        else if (best) { out.push(best); best = null; }
+      }
+      if (best) out.push(best);
+    }
+    return out;
   }
 
   function refine(ctx, T0, bounds, iters = 80) {
@@ -622,6 +682,9 @@ const CORE = (() => {
     const diag = Math.hypot(I.imgW, I.imgH);
     // polylines OSM dalam meter
     const wayPolys = I.ways.map(w => w.nodes.filter(id => I.nodeXY.has(id)).map(id => I.nodeXY.get(id))).filter(p => p.length >= 2);
+    const BK = I.bukti || (I.pola && I.pola.bukti) || null;
+    // jalan BIG "lunak": dipakai untuk kecocokan bentuk & hipotesis, tidak untuk "jalan tak tergambar" / "jalan menembus bidang"
+    const polyKeras = BK && BK.bigLunak ? I.ways.filter(w => !w.big).map(w => w.nodes.filter(id => I.nodeXY.has(id)).map(id => I.nodeXY.get(id))).filter(p => p.length >= 2) : wayPolys;
     let bb = { minx: Infinity, miny: Infinity, maxx: -Infinity, maxy: -Infinity };
     for (const p of wayPolys) for (const q of p) { bb.minx = Math.min(bb.minx, q[0]); bb.maxx = Math.max(bb.maxx, q[0]); bb.miny = Math.min(bb.miny, q[1]); bb.maxy = Math.max(bb.maxy, q[1]); }
     if (!isFinite(bb.minx)) throw new Error('Data jalan OSM kosong.');
@@ -651,6 +714,7 @@ const CORE = (() => {
     const spacing = Math.max(3 / I.s0, totLen / 500);
     const S = samplePolys(roadsM, spacing);
     const sk = { x: Float64Array.from(S.xs), y: Float64Array.from(S.ys), f: Uint8Array.from(S.src.map(i => fieldIdxOfRoad[i])) };
+    if (BK) { sk.r = Uint16Array.from(S.src); sk.d = Float64Array.from(S.dirs); }
     const nSub = Math.min(48, sk.x.length), sub = { x: new Float64Array(nSub), y: new Float64Array(nSub), f: new Uint8Array(nSub) };
     for (let k = 0; k < nSub; k++) { const i = Math.floor(k * sk.x.length / nSub); sub.x[k] = sk.x[i]; sub.y[k] = sk.y[i]; sub.f[k] = sk.f[i]; }
     // field sketsa (px gambar)
@@ -660,7 +724,7 @@ const CORE = (() => {
     let cov = { minx: Infinity, maxx: -Infinity, miny: Infinity, maxy: -Infinity };
     for (const p of roadsM.flat().concat(parcelM)) { cov.minx = Math.min(cov.minx, p[0]); cov.maxx = Math.max(cov.maxx, p[0]); cov.miny = Math.min(cov.miny, p[1]); cov.maxy = Math.max(cov.maxy, p[1]); }
     // sampel OSM
-    const OS = samplePolys(wayPolys, 5);
+    const OS = samplePolys(polyKeras, 5);
     const osm = buildBuckets(OS.xs, OS.ys, bb, 40);
     const osmSamples = samplePolys(wayPolys, 12);
     // simpang
@@ -673,7 +737,15 @@ const CORE = (() => {
     const ref = (I.refXY || []).map(pts => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (const p of pts) { a = Math.min(a, p[0]); b = Math.min(b, p[1]); c = Math.max(c, p[0]); d = Math.max(d, p[1]); } return { pts, bb: [a, b, c, d] }; });
     if (ref.length > 100) { const cell = 25, map = new Map(); ref.forEach((r, k) => { for (let i = Math.floor(r.bb[0] / cell); i <= Math.floor(r.bb[2] / cell); i++) for (let j = Math.floor(r.bb[1] / cell); j <= Math.floor(r.bb[3] / cell); j++) { const q = i + ',' + j; (map.get(q) || map.set(q, []).get(q)).push(k); } }); ref.grid = { cell, map }; }
     if (ref.length) log('info', `Bidang referensi untuk cek tumpang tindih: ${ref.length}`);
-    return { fields, sk, sub, skF, cov, osm, osmSamples, skJ, osJ, longest, tau: I.tau, wRev: I.wRev ?? 0.3, inArea: I.inArea, parcelC: centroid(parcelM), roadsM, parcelM, bb,
+    let ekstra = {};
+    if (BK) {
+      const pc = centroid(parcelM), sc0 = I.s0;
+      const skB = belokan(roadsM, 1.5 / sc0, 8 / sc0, 25 * DEG).map(b => ({ x: b[0], y: b[1], a: b[2] }));
+      ekstra = { bukti: BK, gapSk: Math.min(...roadsM.map(p => plNearest(p, pc).d)), skB,
+        osJb: kisiTitik(osJ.map(j => [j.x, j.y]), 25), osB: BK.belok ? kisiTitik(belokan(wayPolys, 2, 8, 20 * DEG), 25) : null };
+      log('info', `Bukti tambahan aktif: ${JSON.stringify(BK)}; belokan sketsa ${skB.length}`);
+    }
+    return { ...ekstra, fields, sk, sub, skF, cov, osm, osmSamples, skJ, osJ, longest, tau: I.tau, wRev: I.wRev ?? 0.3, inArea: I.inArea, parcelC: centroid(parcelM), roadsM, parcelM, bb,
       ref, parcelSamples: ref.length ? interiorSamples(parcelM, 40) : null,
       parcelIn: (() => { const c = centroid(parcelM), pts = parcelM.map(p => [c[0] + (p[0] - c[0]) * 0.75, c[1] + (p[1] - c[1]) * 0.75]); return { pts, bb: [Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))] }; })() };
   }

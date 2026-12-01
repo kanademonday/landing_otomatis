@@ -1,5 +1,5 @@
 /* ===== APLIKASI ===== */
-const APP_VERSION = '2.18.1';
+const APP_VERSION = '2.19.0-uji';
 const DEG = CORE.DEG;
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -212,6 +212,18 @@ function subsetJalan(bb) {
   });
   return { nodes, ways, src: 'data Samarinda tersimpan (OSM ' + (D.dibuat || '') + ')' };
 }
+// Lapisan jalan tambahan BIG (hanya bagian yang tidak ada di OSM; lihat tools/jalan_big.js). Simpul baru ber-id ≥ 1e8;
+// ujung yang dekat simpul OSM memakai id simpul OSM itu supaya simpang terbentuk.
+function gabungJalanBIG(osm, B, bb, pakaiUjung) {
+  if (!B || !B.ways) return osm;
+  const nodes = { ...osm.nodes }, ways = osm.ways.slice(); let id = 1e8, n = 0;
+  B.ways.forEach((w, k) => {
+    if (!w.p.some(q => q[0] >= bb.s && q[0] <= bb.n && q[1] >= bb.w && q[1] <= bb.e)) return;
+    const ids = w.p.map((q, i) => { const u = !pakaiUjung ? null : i === 0 ? w.u[0] : i === w.p.length - 1 ? w.u[1] : null; if (u && nodes[u]) return u; nodes[++id] = q; return id; });
+    ways.push({ id: 5e7 + k, hw: 'big', name: '', nodes: ids, big: true }); n++;
+  });
+  return { nodes, ways, src: osm.src + ` + BIG (${n} ruas tambahan)`, nBig: n };
+}
 function renderDataInfo() {
   const st = SMD.status, nKel = SMD.wil ? SMD.wil.kecamatan.reduce((a, k) => a + k.kelurahan.filter(l => l.rings).length, 0) : 0;
   const cls = s => s === 'siap' ? 'qc-ok' : s === 'memuat' ? 'qc-info' : 'qc-warn';
@@ -254,8 +266,10 @@ function terapkanJalanOffline() {
   if (!SMD.jalan || !S.wil) return false;
   const b = wilBBox(), lat = (b.s + b.n) / 2, dLa = 300 / 111000, dLo = 300 / (111000 * Math.cos(lat * DEG));
   const t0 = performance.now();
-  const D = subsetJalan({ s: b.s - dLa, n: b.n + dLa, w: b.w - dLo, e: b.e + dLo });
-  LOG.info(`Subset jalan offline: ${D.ways.length} ruas (${Math.round(performance.now() - t0)} ms)`);
+  const box = { s: b.s - dLa, n: b.n + dLa, w: b.w - dLo, e: b.e + dLo };
+  let D = subsetJalan(box);
+  if ($('inBig') && $('inBig').checked && SMD.big) D = gabungJalanBIG(D, SMD.big, box, SMD.big.osmDibuat === SMD.jalan.dibuat); // id simpul OSM hanya cocok dengan data OSM yang sama
+  LOG.info(`Subset jalan offline: ${D.ways.length} ruas (${Math.round(performance.now() - t0)} ms)${D.nBig ? `, termasuk ${D.nBig} ruas BIG` : ''}`);
   if (!D.ways.length) { LOG.warn('Tidak ada jalan tersimpan di wilayah ini'); return false; }
   terimaJalan(D); return true;
 }
@@ -546,7 +560,8 @@ function drawOSM() {
   for (const w of S.osm.ways) {
     const ll = w.nodes.map(id => S.osm.nodes[id]).filter(Boolean);
     if (ll.length < 2) continue;
-    const pl = L.polyline(ll, { color: hwColor(w.hw || ''), weight: 2, opacity: 0.85 });
+    const pl = L.polyline(ll, w.big ? { color: '#facc15', weight: 2, opacity: 0.9, dashArray: '6 4' } : { color: hwColor(w.hw || ''), weight: 2, opacity: 0.85 });
+    if (w.big) pl.bindTooltip('Jalan BIG (tidak ada di OSM; posisinya bisa bergeser)', { sticky: true });
     if (w.name) pl.bindTooltip(w.name.split(' ; ')[0] + ' (' + w.hw + ')', { sticky: true });
     pl.addTo(G.osm);
   }
@@ -835,13 +850,15 @@ function renderReady() {
   const ip = infoPola(); if (ip) items.push(ip);
   $('readyInfo').innerHTML = '<ul class="qc">' + items.join('') + (warn ? warn + '</li>' : '') + '</ul>';
 }
+// bukti tambahan saat menilai kandidat (diuji di tests/benchmark, lihat EKSPERIMEN.md): arah ruas sejajar jalan & ruas terlemah
+const BUKTI = { arah: 0.2, lemah: 0.15 };
 function buildCtx(s0, tanpaNama) {
   const nodeXY = new Map();
   for (const id in S.osm.nodes) { const p = S.osm.nodes[id]; nodeXY.set(+id, PROJ.fwd(p[0], p[1])); }
   const t0 = performance.now();
   const ctx = CORE.prepareCtx({
     ways: S.osm.ways, nodeXY, roadsImg: tanpaNama ? S.roads.map(r => ({ ...r, name: '' })) : S.roads, parcelImg: S.parcel, imgW: S.img.w, imgH: S.img.h,
-    s0, tau: Math.max(2, +$('inTau').value || 12), inArea: polaInArea() || inAreaFn, wRev: Math.min(0.6, Math.max(0, +$('inWrev').value || 0.3)),
+    s0, tau: Math.max(2, +$('inTau').value || 12), inArea: polaInArea() || inAreaFn, bukti: BUKTI, wRev: Math.min(0.6, Math.max(0, +$('inWrev').value || 0.3)),
     log: (l, m) => l === 'warn' ? LOG.warn(m) : LOG.info(m)
   });
   LOG.info(`Konteks pencocokan siap (${Math.round(performance.now() - t0)} ms)`);
@@ -1116,6 +1133,14 @@ function init() {
   document.addEventListener('keydown', e => { if (!$('viewer').hidden && e.key === 'Escape') $('viewer').hidden = true; });
   $('btnNew').onclick = () => bidangBaru(false);
   $('inFoot').onchange = () => { if (S.wil && SMD.jalan) { S.cands = []; S.sel = -1; S.T = null; terapkanJalanOffline(); } };
+  $('inBig').onchange = safe('Jalan BIG', async () => {
+    if ($('inBig').checked && !SMD.big) {
+      SMD.big = await muatData('samarinda_jalan_big.json', 'Data jalan BIG');
+      if (!SMD.big) { $('inBig').checked = false; toast('Data jalan BIG belum tersedia di situs ini.', 'warn'); return; }
+      LOG.info(`Data jalan BIG siap: ${SMD.big.ways.length} potongan (${SMD.big.sumber})`);
+    }
+    if (S.wil && SMD.jalan) { S.cands = []; S.sel = -1; S.T = null; terapkanJalanOffline(); }
+  });
   initDataSamarinda();
   initPola();
   initPersil();

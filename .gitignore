@@ -11,3 +11,7 @@ tests/e2e/*.dxf
 tests/e2e/pdf/
 tests/benchmark/real/
 tests/benchmark/out/
+
+# data jalan BIG hasil olahan (menunggu izin/cek ketentuan sebelum diunggah)
+data/samarinda_jalan_big.json
+tests/e2e/data/samarinda_jalan_big.json

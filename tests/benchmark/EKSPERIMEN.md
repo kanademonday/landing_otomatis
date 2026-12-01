@@ -100,3 +100,22 @@ v8: pencarian tanpa penalti tumpang tindih; kandidat hanya di dalam batas kelura
 | **v8 wTindih 0,6** | **136/160** | **68/160** |
 | v8 wTindih 0,3 / 1,0 | 136 / 134 | 66 / 64 |
 Uji akhir Sidomulyo (sekali jalan): v6 1/40 → v8 31/40 bila sudah di persil; 12/40 bila belum (v5 dulu 21/40 dengan uji yang tidak realistis).
+
+## Ide dari aplikasi KW456 (Bob) — cabang coba/ide-bob, v2.19.0-uji (BELUM dipasang)
+Diuji pada K1–K8 (tuning 339 kasus, held-out 141 kasus) dan 15 SU nyata Sidomulyo (hanya penilai).
+Bobot satu per satu (tuning, top-1; dasar 265/339):
+| bukti | 1 | 2 |
+|---|---|---|
+| jarak bidang–jalan 0,15 / 0,30 | 259 | 257 (MERUGIKAN: SU tidak menggambar semua jalan, jalan lain bisa sah lebih dekat) |
+| arah ruas sejajar 0,2 / 0,4 | 269 | 268 |
+| ruas terlemah 0,15 / 0,30 | 268 | 265 |
+| simpang asli 0,1 / 0,2 | 265 | 265 (tidak berpengaruh) |
+| sudut belokan 0,1 / 0,2 | 268 | 268 |
+Gabungan dipilih: arah 0,2 + ruas terlemah 0,15 → tuning 270/339 (dasar 265), held-out 123/141 (dasar 120); "keyakinan tinggi" held-out 93/93 benar.
+(arah+terlemah+belokan: tuning 269, held-out 123 tetapi 1 "keyakinan tinggi" salah.)
+SU nyata (area titik perkiraan k3/r150 dan lingkaran 150 m di lokasi benar): tidak berubah (1/15 top-1; 4/15 top-6) — hampir semua SU hanya 1 jalan lurus.
+Jalan BIG (bagian >15 m / >25 m dari OSM, tools/jalan_big.js):
+- SU nyata: BIG15 top-1 2/15 tetapi top-6 turun 4→3; BIG25 sama dengan tanpa BIG. Tidak ada perbaikan berarti.
+- K1–K8 tuning: BIG15 264/339 (turun dari 270) dan 2 "keyakinan tinggi" salah; BIG25 270/339, 1 "keyakinan tinggi" salah.
+- "BIG lunak" (BIG tidak dipakai untuk cek jalan tak tergambar / menembus bidang): tidak lebih baik.
+Keputusan: arah+terlemah aktif bawaan (BUKTI di app.js); jalan BIG hanya pilihan "uji coba" (mati bawaan), data tidak diunggah.
